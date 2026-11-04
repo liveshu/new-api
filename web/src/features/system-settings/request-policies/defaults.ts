@@ -21,6 +21,9 @@ import type { SecuritySettings } from '../types'
 
 export type RetrySettings = {
   RetryTimes: number
+  // BEGIN: 全局单次失败耗时阈值，单位秒。
+  RetryMaxFailureDurationSeconds: number
+  // END: 失败耗时设置类型。
   // BEGIN: 请求策略中的固定分组 JSON 映射。
   GroupRetryTimes: string
   // END: 固定分组配置类型。
@@ -51,6 +54,9 @@ export type RequestPolicySettings = RetrySettings &
 
 export const defaultRequestPolicySettings: RequestPolicySettings = {
   RetryTimes: 0,
+  // BEGIN: 默认不改变现有重试。
+  RetryMaxFailureDurationSeconds: 0,
+  // END: 失败耗时设置默认值。
   // BEGIN: 默认空覆盖，沿用全局次数。
   GroupRetryTimes: '{}',
   // END: 固定分组配置默认值。

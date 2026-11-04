@@ -206,6 +206,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
 
+		// BEGIN: 只测量本次转发执行，不使用日志里的累计耗时。
+		attemptStarted := time.Now()
+		// END: 单次转发计时起点。
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:
 			newAPIError = relay.WssHelper(c, relayInfo)
@@ -217,6 +220,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = relayHandler(c, relayInfo)
 		}
 
+		// BEGIN: 返回后立即捕获，包括失败返回前的响应读取耗时。
+		attemptElapsed := time.Since(attemptStarted)
+		// END: 单次转发计时终点。
 		if newAPIError == nil {
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
 			relayInfo.LastError = nil
@@ -229,6 +235,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// BEGIN: 循环上限和剩余次数使用同一预算，并标注覆盖来源。
 		decision := retryParam.RetryBudgetDecision(service.DecideRelayRetry(c, newAPIError, retryParam.MaxRetries()-retryParam.GetRetry()))
 		// END: 固定分组重试决策。
+		// BEGIN: 慢失败停止后续尝试，仍执行原日志和 503 错误处理。
+		decision = retryParam.ApplyFailureDurationLimit(decision, attemptElapsed)
+		// END: 失败耗时限制。
 		service.RecordPolicyFailure(c, channel.Id, newAPIError, decision)
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, relayInfo)
 
@@ -596,7 +605,11 @@ func executeTaskSubmissionWith(
 		c.Request.Body = io.NopCloser(bodyStorage)
 
 		stage = "submit"
+		// BEGIN: 计时仅覆盖本次提交，不包含异步任务执行和轮询。
+		attemptStarted := time.Now()
 		result, taskErr = submit(c, relayInfo)
+		attemptElapsed := time.Since(attemptStarted)
+		// END: 单次任务提交耗时。
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("after_submit", retryParam.GetRetry()+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
@@ -612,6 +625,9 @@ func executeTaskSubmissionWith(
 		// BEGIN: 任务提交沿用相同固定组预算，保留已接受任务的禁止重试规则。
 		decision := retryParam.RetryBudgetDecision(decideTaskRetry(c, taskErr, retryParam.MaxRetries()-retryParam.GetRetry()))
 		// END: 固定分组任务重试决策。
+		// BEGIN: 在写入日志及诊断 willRetry 前完成时间判断，保留 NoRetry。
+		decision = retryParam.ApplyFailureDurationLimit(decision, attemptElapsed)
+		// END: 任务失败耗时限制。
 		service.RecordPolicyFailure(c, channel.Id, taskAPIError, decision)
 		if !taskErr.LocalError {
 			processChannelError(c,

@@ -327,7 +327,11 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			}
 			adaptor := GetAdaptor(info.ApiType)
 			adaptor.Init(info)
+			// BEGIN: 仅测量首次上游拨号/握手，不将长连接存活时间计入。
+			attemptStarted := time.Now()
 			target, dialErr := relaychannel.DoWssRequest(adaptor, c, info, nil)
+			attemptElapsed := time.Since(attemptStarted)
+			// END: WebSocket 单次建连计时。
 			if dialErr != nil {
 				apiErr = service.NormalizeViolationFeeError(types.NewError(dialErr, types.ErrorCodeDoRequestFailed))
 				service.ResetStatusCode(apiErr, c.GetString("status_code_mapping"))
@@ -335,6 +339,9 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 				// BEGIN: 建连失败的剩余次数与循环上限一致。
 				decision := retry.RetryBudgetDecision(service.DecideRelayRetry(c, apiErr, retry.MaxRetries()-retry.GetRetry()))
 				// END: 固定分组 WebSocket 重试决策。
+				// BEGIN: 慢建连失败不再拨号，原失败日志与错误处理照常执行。
+				decision = retry.ApplyFailureDurationLimit(decision, attemptElapsed)
+				// END: WebSocket 失败耗时限制。
 				service.RecordPolicyFailure(c, channel.Id, apiErr, decision)
 				service.ProcessChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, info.ApiKey, channel.GetAutoBan()), apiErr, info)
 				if decision.Action == "retry" {

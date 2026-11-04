@@ -169,6 +169,9 @@ func InitOptionMap() {
 	//common.OptionMap["ChatLink2"] = common.ChatLink2
 	common.OptionMap["QuotaPerUnit"] = strconv.FormatFloat(common.QuotaPerUnit, 'f', -1, 64)
 	common.OptionMap["RetryTimes"] = strconv.Itoa(common.RetryTimes)
+	// BEGIN: 单次失败耗时限制默认关闭，复用 options 持久化。
+	common.OptionMap["RetryMaxFailureDurationSeconds"] = "0"
+	// END: 失败耗时限制初始化。
 	// BEGIN: 固定分组重试映射沿用 options 持久化和请求策略快照。
 	common.OptionMap["GroupRetryTimes"] = "{}"
 	// END: 固定分组重试映射初始化。

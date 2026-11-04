@@ -2,6 +2,9 @@ package controller
 
 // BEGIN: 固定组预算、继承、Auto 和真实任务提交循环的集中回归。
 import (
+	// BEGIN: 构造真实失败决策。
+	"errors"
+	// END: 失败耗时回归依赖。
 	"io"
 	"maps"
 	"net/http"
@@ -17,6 +20,9 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	// BEGIN: 使用真实 NewAPIError 分类验证时间限制。
+	"github.com/QuantumNous/new-api/relaykit/types"
+	// END: 失败决策类型。
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -26,7 +32,9 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestFixedGroupRetryBudget(t *testing.T) {
+// BEGIN: 两组预算回归共用隔离配置数据库，避免重复夹具。
+func setupRetryPolicyTest(t *testing.T) {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&model.Option{}))
@@ -48,6 +56,14 @@ func TestFixedGroupRetryBudget(t *testing.T) {
 		common.OptionMapRWMutex.Unlock()
 		require.NoError(t, sqlDB.Close())
 	})
+}
+
+// END: 重试策略隔离夹具。
+
+func TestFixedGroupRetryBudget(t *testing.T) {
+	// BEGIN: 复用夹具以同时保护原次数和新增时间规则。
+	setupRetryPolicyTest(t)
+	// END: 重试预算测试初始化。
 	require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{"RetryTimes": "2", "GroupRetryTimes": `{"zero":0,"vip":5}`}))
 	for _, tc := range []struct {
 		group string
@@ -101,6 +117,69 @@ func TestFixedGroupRetryBudget(t *testing.T) {
 		})
 	}
 }
+
+// BEGIN: 失败耗时精确边界、Auto、停止原因和日志字段兼容的集中回归。
+func TestRetryFailureDurationPolicy(t *testing.T) {
+	setupRetryPolicyTest(t)
+	require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{"RetryMaxFailureDurationSeconds": "30"}))
+	ctx := taskSubmissionTestContext()
+	upstream := types.NewOpenAIError(errors.New("unavailable"), types.ErrorCodeBadResponseStatusCode, http.StatusServiceUnavailable)
+	wantStop := service.PolicyDecision{Action: "stop", Reason: "failure_duration_exceeded", Source: "retry_time_limit"}
+	for _, group := range []string{"vip", "auto", ""} {
+		t.Run(group, func(t *testing.T) {
+			param := &service.RetryParam{TokenGroup: group}
+			param.InitRetryBudget()
+			for _, elapsed := range []time.Duration{0, 30*time.Second - time.Nanosecond, 30 * time.Second, 30*time.Second + time.Nanosecond} {
+				original := service.DecideRelayRetry(ctx, upstream, 2)
+				want := original
+				if elapsed >= 30*time.Second {
+					want = wantStop
+				}
+				assert.Equal(t, want, param.ApplyFailureDurationLimit(original, elapsed))
+			}
+		})
+	}
+	param := &service.RetryParam{TokenGroup: "vip"}
+	param.InitRetryBudget()
+	channelErr := types.NewError(errors.New("no key"), types.ErrorCodeChannelNoAvailableKey)
+	assert.Equal(t, wantStop, param.ApplyFailureDurationLimit(service.DecideRelayRetry(ctx, channelErr, 0), 31*time.Second), "channel-error early retry cannot bypass time limit")
+	for _, original := range []service.PolicyDecision{
+		service.DecideRelayRetry(ctx, upstream, 0),
+		{Action: "stop", Reason: "strict_session", Source: "session_rule"},
+		{Action: "stop", Reason: "pinned_channel", Source: "channel_constraint"},
+		decideTaskRetry(ctx, &dto.TaskError{NoRetry: true}, 2),
+		{Action: "success", Reason: "request_completed", Source: "upstream"},
+	} {
+		assert.Equal(t, original, param.ApplyFailureDurationLimit(original, time.Minute))
+	}
+	// 多次快失败不累计；事件原有累计时间也不参与判断。
+	service.RequestPolicy(ctx).StartedAt = time.Now().Add(-time.Hour)
+	for range 2 {
+		original := service.DecideRelayRetry(ctx, upstream, 2)
+		assert.Equal(t, original, param.ApplyFailureDurationLimit(original, 20*time.Second))
+	}
+	require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{"RetryMaxFailureDurationSeconds": "0"}))
+	assert.Equal(t, wantStop, param.ApplyFailureDurationLimit(service.DecideRelayRetry(ctx, upstream, 2), 31*time.Second), "in-flight threshold stays stable")
+	disabled := &service.RetryParam{TokenGroup: "auto"}
+	disabled.InitRetryBudget()
+	original := service.DecideRelayRetry(ctx, upstream, 2)
+	assert.Equal(t, original, disabled.ApplyFailureDurationLimit(original, time.Hour))
+
+	service.RequestPolicy(ctx).BeginAttempt(&model.Channel{Id: 1}, "vip")
+	service.RecordPolicyFailure(ctx, 1, upstream, wantStop)
+	events := service.RequestPolicy(ctx).Events()
+	require.NotEmpty(t, events)
+	encoded, err := common.Marshal(events[len(events)-1])
+	require.NoError(t, err)
+	var stored map[string]any
+	require.NoError(t, common.Unmarshal(encoded, &stored))
+	assert.Equal(t, float64(1), stored["attempt"])
+	assert.Equal(t, map[string]any{"action": "stop", "reason": "failure_duration_exceeded", "source": "retry_time_limit"}, stored["decision"])
+	assert.NotContains(t, stored, "attempt_elapsed_ms")
+	assert.NotContains(t, stored, "retry_failure_limit_ms")
+}
+
+// END: 失败耗时判断不依赖真实等待或修改日志字段。
 
 func TestFixedGroupRetryTransports(t *testing.T) {
 	for _, transport := range []string{"http", "websocket"} {

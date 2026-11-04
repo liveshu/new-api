@@ -95,6 +95,11 @@ function RoutingPolicyEditor(props: { config: PolicyConfig }) {
     const delta = Object.fromEntries(
       Object.entries(next).filter(([key, value]) => {
         const previous = props.config.options[key]
+        // BEGIN: 旧版缺少阈值等价于关闭，不因新增字段产生无效保存。
+        if (key === 'RetryMaxFailureDurationSeconds') {
+          return value !== (previous ?? '0')
+        }
+        // END: 失败耗时阈值差异比较。
         // BEGIN: 空覆盖和旧配置相同，键顺序变化不触发保存。
         if (key === 'GroupRetryTimes') {
           return value !== normalizeGroupRetries(previous ?? '{}')

@@ -22,10 +22,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
-// BEGIN: 固定分组映射校验回归。
-import { validGroupRetries, normalizeGroupRetries } from '../routing-form'
+// BEGIN: 复用真实 schema 和日志组件验证阈值与停止文案。
+import { PolicyDecisionRecord } from '../decision-record'
+import {
+  createRoutingPolicySchema,
+  routingPolicyFormValues,
+  validGroupRetries,
+  normalizeGroupRetries,
+} from '../routing-form'
 import { RoutingPolicySection } from '../routing-section'
-// END: 固定分组测试导入。
+// END: 失败耗时回归导入。
 
 const options = {
   RetryTimes: '2',
@@ -55,6 +61,122 @@ const options = {
 }
 let currentOptions: Record<string, string>
 let client: QueryClient
+// BEGIN: 失败耗时阈值默认、保存、关闭、失败保留及日志兼容回归。
+it('defaults missing failure duration to zero and saves or disables the threshold', async () => {
+  show()
+  const input = await screen.findByRole('spinbutton', {
+    name: 'Retry failure duration limit (seconds)',
+  })
+  expect(input).toHaveValue(0)
+  // BEGIN: 数字输入保持紧凑，并为窄屏保留最小宽度。
+  expect(input).toHaveClass('w-[10%]', 'min-w-24', 'max-w-full')
+  // END: 输入框宽度回归。
+  // BEGIN: 默认关闭，通过开关开启后才允许填写。
+  expect(input).toBeDisabled()
+  await userEvent.click(
+    screen.getByRole('switch', { name: 'Enable retry failure duration limit' })
+  )
+  expect(input).toBeEnabled()
+  // END: 开关状态回归。
+  fireEvent.change(input, { target: { value: '30' } })
+  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(currentOptions.RetryMaxFailureDurationSeconds).toBe('30')
+  )
+  expect(api.patch).toHaveBeenLastCalledWith('/api/option/request_policy', {
+    options: { RetryMaxFailureDurationSeconds: '30' },
+  })
+  // BEGIN: 关闭开关仍以 0 保存，保持原接口协议。
+  await userEvent.click(
+    screen.getByRole('switch', { name: 'Enable retry failure duration limit' })
+  )
+  expect(input).toBeDisabled()
+  // END: 关闭限制。
+  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(currentOptions.RetryMaxFailureDurationSeconds).toBe('0')
+  )
+})
+
+it('keeps the failure duration draft when saving is rejected', async () => {
+  // BEGIN: 已启用的配置回填为开启状态。
+  currentOptions.RetryMaxFailureDurationSeconds = '60'
+  // END: 编辑夹具。
+  show()
+  const input = await screen.findByRole('spinbutton', {
+    name: 'Retry failure duration limit (seconds)',
+  })
+  fireEvent.change(input, { target: { value: '30' } })
+  vi.mocked(api.patch).mockRejectedValueOnce(new Error('Save rejected'))
+  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(await screen.findByText('Save rejected')).toBeVisible()
+  expect(input).toHaveValue(30)
+})
+
+// BEGIN: 最后一位可清空，空草稿不可保存，也不会自动关闭开关。
+it('allows clearing the last duration digit and replacing it without disabling the limit', async () => {
+  currentOptions.RetryMaxFailureDurationSeconds = '6'
+  show()
+  const input = await screen.findByRole('spinbutton', {
+    name: 'Retry failure duration limit (seconds)',
+  })
+  const toggle = screen.getByRole('switch', {
+    name: 'Enable retry failure duration limit',
+  })
+  await userEvent.clear(input)
+  expect(input).toHaveValue(null)
+  expect(input).toBeEnabled()
+  expect(toggle).toBeChecked()
+  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(api.patch).not.toHaveBeenCalled()
+  await userEvent.type(input, '45')
+  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(currentOptions.RetryMaxFailureDurationSeconds).toBe('45')
+  )
+})
+// END: 清空输入回归。
+
+it('accepts only integer failure duration limits from zero to 3600', () => {
+  const schema = createRoutingPolicySchema(i18next.t)
+  const values = routingPolicyFormValues(options)
+  for (const duration of [0, 1, 3600]) {
+    expect(
+      schema.safeParse({ ...values, RetryMaxFailureDurationSeconds: duration })
+        .success
+    ).toBe(true)
+  }
+  for (const duration of [-1, 0.5, 3601, Number.NaN, Infinity]) {
+    expect(
+      schema.safeParse({ ...values, RetryMaxFailureDurationSeconds: duration })
+        .success
+    ).toBe(false)
+  }
+})
+
+it('shows the failure duration stop reason using the unchanged decision record fields', () => {
+  render(
+    <PolicyDecisionRecord
+      events={[
+        {
+          attempt: 2,
+          elapsed_ms: 35000,
+          decision: {
+            action: 'stop',
+            reason: 'failure_duration_exceeded',
+            source: 'retry_time_limit',
+          },
+        },
+      ]}
+    />
+  )
+  expect(
+    screen.getByText('Failure duration reached the limit; retries stopped')
+  ).toBeVisible()
+  expect(screen.getByText(/Source: Retry failure duration limit/)).toBeVisible()
+  expect(screen.getByText(/Attempt 2.*35000 ms/)).toBeVisible()
+})
+// END: 失败耗时回归。
 // BEGIN: 固定组表单保存 0、恢复继承、非法值和失败保留草稿。
 // BEGIN: 分组名按内容宽度排列，数字紧邻，长名称可换行。
 it('keeps the retry input beside its group label without stretching the label', async () => {

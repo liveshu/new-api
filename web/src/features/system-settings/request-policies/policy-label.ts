@@ -5,6 +5,12 @@ import type { TFunction } from 'i18next'
 // sources reported by the channel operations summary.
 export function policyLabel(t: TFunction, value: string): string {
   switch (value) {
+    // BEGIN: 沿用原 reason/source 字段，仅扩展停止原因及来源文案。
+    case 'failure_duration_exceeded':
+      return t('Failure duration reached the limit; retries stopped')
+    case 'retry_time_limit':
+      return t('Retry failure duration limit')
+    // END: 失败耗时停止标签。
     // BEGIN: 次数耗尽可以来自固定分组覆盖，而非全局默认。
     case 'group_retry':
       return t('Fixed group retry budget')

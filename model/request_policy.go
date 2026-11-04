@@ -24,6 +24,9 @@ import (
 type RequestPolicySnapshot struct {
 	Affinity   operation_setting.ChannelAffinitySetting
 	RetryTimes int
+	// BEGIN: 单次失败耗时停止阈值，秒；0 关闭，不是请求超时。
+	RetryMaxFailureDurationSeconds int
+	// END: 失败耗时配置快照。
 	// BEGIN: 固定分组重试次数覆盖，发布后只读。
 	GroupRetryTimes map[string]int
 	// END: 固定分组重试次数覆盖。
@@ -55,6 +58,9 @@ func requestPolicyDefaultOptions() map[string]string {
 		}
 	}
 	defaults["RetryTimes"] = strconv.Itoa(common.RetryTimes)
+	// BEGIN: 默认关闭失败耗时限制，保留升级前的重试行为。
+	defaults["RetryMaxFailureDurationSeconds"] = "0"
+	// END: 失败耗时限制默认值。
 	// BEGIN: 缺省空映射保持旧版全局重试行为。
 	defaults["GroupRetryTimes"] = "{}"
 	// END: 固定分组重试默认配置。
@@ -71,6 +77,11 @@ func requestPolicyDefaultOptions() map[string]string {
 }
 
 func IsRequestPolicyOption(key string) bool {
+	// BEGIN: 沿用请求策略校验、事务保存和快照发布。
+	if key == "RetryMaxFailureDurationSeconds" {
+		return true
+	}
+	// END: 失败耗时限制登记。
 	// BEGIN: 固定分组重试复用请求策略事务和快照。
 	if key == "GroupRetryTimes" {
 		return true
@@ -141,6 +152,12 @@ func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, erro
 	if err != nil || snapshot.RetryTimes < 0 || snapshot.RetryTimes == math.MaxInt {
 		return nil, fmt.Errorf("retry times must be a non-negative integer with room for the initial attempt")
 	}
+	// BEGIN: 先限定秒值范围，再由请求预算转换成 time.Duration。
+	snapshot.RetryMaxFailureDurationSeconds, err = strconv.Atoi(raw["RetryMaxFailureDurationSeconds"])
+	if err != nil || snapshot.RetryMaxFailureDurationSeconds < 0 || snapshot.RetryMaxFailureDurationSeconds > 3600 {
+		return nil, common.NewMessage("Retry failure duration limit must be an integer from 0 to 3600 seconds")
+	}
+	// END: 失败耗时限制校验。
 	// BEGIN: 完整验证固定分组覆盖；显式 0 有效，null 和虚拟 auto 组无效。
 	var groupRetries map[string]json.RawMessage
 	if err := common.UnmarshalJsonStr(raw["GroupRetryTimes"], &groupRetries); err != nil || groupRetries == nil {

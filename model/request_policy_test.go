@@ -78,6 +78,23 @@ func TestRequestPolicyDatabaseMatrix(t *testing.T) {
 			require.NoError(t, UpdateRequestPolicyOptions(map[string]string{"RetryTimes": "2", "channel_affinity_setting.rules": rules}))
 			assert.Equal(t, 2, CurrentRequestPolicy().RetryTimes)
 			assert.Equal(t, 2, common.RetryTimes, "the runtime global follows the same write")
+			// BEGIN: 失败耗时阈值沿用真实 options 保存、校验和重载路径。
+			assert.Zero(t, CurrentRequestPolicy().RetryMaxFailureDurationSeconds)
+			require.NoError(t, UpdateOption("RetryMaxFailureDurationSeconds", "30"))
+			loadOptionsFromDatabase()
+			assert.Equal(t, 30, CurrentRequestPolicy().RetryMaxFailureDurationSeconds)
+			for _, invalid := range []string{"", "-1", "1.5", "bad", "3601", "18446744073709551615"} {
+				before := CurrentRequestPolicy()
+				assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"RetryMaxFailureDurationSeconds": invalid}))
+				assert.Same(t, before, CurrentRequestPolicy())
+			}
+			require.NoError(t, UpdateOptionsBulk(map[string]string{"RetryMaxFailureDurationSeconds": "3600"}))
+			loadOptionsFromDatabase()
+			assert.Equal(t, 3600, CurrentRequestPolicy().RetryMaxFailureDurationSeconds)
+			require.NoError(t, UpdateOption("RetryMaxFailureDurationSeconds", "0"))
+			loadOptionsFromDatabase()
+			assert.Zero(t, CurrentRequestPolicy().RetryMaxFailureDurationSeconds)
+			// END: 失败耗时配置持久化回归。
 			// BEGIN: 分组覆盖通过真实 options 保存及重载，非法更新不污染有效值。
 			retriesJSON := `{"default":0,"vip group":5}`
 			require.NoError(t, UpdateOption("GroupRetryTimes", retriesJSON))

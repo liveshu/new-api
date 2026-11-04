@@ -46,6 +46,9 @@ export function normalizeGroupRetries(raw: string): string {
 export function createRoutingPolicySchema(t: TFunction) {
   return z.object({
     RetryTimes: z.number().int().min(0).max(99),
+    // BEGIN: 阈值单位为秒，0 关闭，前后端使用相同的整数范围。
+    RetryMaxFailureDurationSeconds: z.number().int().min(0).max(3600),
+    // END: 失败耗时阈值校验。
     // BEGIN: 显式 0 有效，Auto 不允许配置覆盖。
     GroupRetryTimes: z
       .string()
@@ -98,6 +101,11 @@ export function routingPolicyFormValues(
 ): RoutingPolicyFormValues {
   return {
     RetryTimes: Number(options.RetryTimes),
+    // BEGIN: 旧配置没有此键时保持关闭。
+    RetryMaxFailureDurationSeconds: Number(
+      options.RetryMaxFailureDurationSeconds ?? '0'
+    ),
+    // END: 失败耗时阈值回填。
     // BEGIN: 老版本缺少覆盖字段时默认继承。
     GroupRetryTimes: options.GroupRetryTimes ?? '{}',
     // END: 固定分组重试回填。
@@ -124,6 +132,11 @@ export function routingPolicyOptions(
 ): Record<string, string> {
   return {
     RetryTimes: String(values.RetryTimes),
+    // BEGIN: 沿用原请求策略 options 保存格式。
+    RetryMaxFailureDurationSeconds: String(
+      values.RetryMaxFailureDurationSeconds
+    ),
+    // END: 失败耗时阈值序列化。
     // BEGIN: 稳定序列化，不丢失显式 0。
     GroupRetryTimes: normalizeGroupRetries(values.GroupRetryTimes),
     // END: 固定分组重试保存。

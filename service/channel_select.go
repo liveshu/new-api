@@ -4,6 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	// BEGIN: 单调时钟用于计算单次尝试耗时。
+	"time"
+	// END: 失败耗时依赖。
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -48,6 +51,9 @@ type RetryParam struct {
 	RequestPath  string
 	Retry        *int
 	resetNextTry bool
+	// BEGIN: 每个请求冻结的失败耗时阈值；仅在失败后限制重试。
+	failureDurationLimit time.Duration
+	// END: 失败耗时预算。
 	// BEGIN: 非 nil 表示本请求明确使用固定分组覆盖，0 同样有效。
 	retryLimit *int
 	// END: 固定分组重试预算。
@@ -55,13 +61,19 @@ type RetryParam struct {
 
 // BEGIN: 固定组仅冻结显式覆盖；Auto 和继承配置继续读取原全局次数。
 func (p *RetryParam) InitRetryBudget() {
+	// BEGIN: 在 Auto/空组提前返回之前加载，所有组使用相同时间限制。
+	snapshot := model.CurrentRequestPolicy()
+	p.failureDurationLimit = time.Duration(snapshot.RetryMaxFailureDurationSeconds) * time.Second
+	// END: 请求级失败耗时快照。
 	p.retryLimit = nil
 	if p.TokenGroup == "auto" || p.TokenGroup == "" {
 		return
 	}
-	if retries, ok := model.CurrentRequestPolicy().GroupRetryTimes[p.TokenGroup]; ok {
+	// BEGIN: 与耗时限制读取同一策略快照，保留显式固定组覆盖语义。
+	if retries, ok := snapshot.GroupRetryTimes[p.TokenGroup]; ok {
 		p.retryLimit = &retries
 	}
+	// END: 固定组预算快照。
 }
 
 func (p *RetryParam) MaxRetries() int {
@@ -77,6 +89,16 @@ func (p *RetryParam) RetryBudgetDecision(decision PolicyDecision) PolicyDecision
 	}
 	return decision
 }
+
+// BEGIN: 只收紧原本允许的重试，保留严格亲和、次数耗尽等停止原因。
+func (p *RetryParam) ApplyFailureDurationLimit(decision PolicyDecision, attemptElapsed time.Duration) PolicyDecision {
+	if decision.Action != "retry" || p.failureDurationLimit <= 0 || attemptElapsed < p.failureDurationLimit {
+		return decision
+	}
+	return PolicyDecision{Action: "stop", Reason: "failure_duration_exceeded", Source: "retry_time_limit"}
+}
+
+// END: 不修改日志事件结构，也不主动取消正在执行的请求。
 
 // END: 固定分组预算及决策来源；不改变错误类型和 Auto 切组规则。
 
