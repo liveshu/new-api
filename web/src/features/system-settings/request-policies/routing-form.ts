@@ -45,6 +45,7 @@ export function normalizeGroupRetries(raw: string): string {
 
 export function createRoutingPolicySchema(t: TFunction) {
   return z.object({
+    RetryPreferUntriedEnabled: z.boolean(),
     RetryTimes: z.number().int().min(0).max(99),
     // BEGIN: 阈值单位为秒，0 关闭，前后端使用相同的整数范围。
     RetryMaxFailureDurationSeconds: z.number().int().min(0).max(3600),
@@ -100,6 +101,7 @@ export function routingPolicyFormValues(
   options: Record<string, string>
 ): RoutingPolicyFormValues {
   return {
+    RetryPreferUntriedEnabled: options.RetryPreferUntriedEnabled === 'true',
     RetryTimes: Number(options.RetryTimes),
     // BEGIN: 旧配置没有此键时保持关闭。
     RetryMaxFailureDurationSeconds: Number(
@@ -131,6 +133,7 @@ export function routingPolicyOptions(
   values: RoutingPolicyFormValues
 ): Record<string, string> {
   return {
+    RetryPreferUntriedEnabled: String(values.RetryPreferUntriedEnabled),
     RetryTimes: String(values.RetryTimes),
     // BEGIN: 沿用原请求策略 options 保存格式。
     RetryMaxFailureDurationSeconds: String(

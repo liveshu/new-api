@@ -56,6 +56,7 @@ type RetryParam struct {
 	// END: 失败耗时预算。
 	// BEGIN: 非 nil 表示本请求明确使用固定分组覆盖，0 同样有效。
 	retryLimit *int
+	rounds     map[string]*model.ChannelRound
 	// END: 固定分组重试预算。
 }
 
@@ -65,6 +66,10 @@ func (p *RetryParam) InitRetryBudget() {
 	snapshot := model.CurrentRequestPolicy()
 	p.failureDurationLimit = time.Duration(snapshot.RetryMaxFailureDurationSeconds) * time.Second
 	// END: 请求级失败耗时快照。
+	p.rounds = nil
+	if snapshot.RetryPreferUntriedEnabled {
+		p.rounds = make(map[string]*model.ChannelRound)
+	}
 	p.retryLimit = nil
 	if p.TokenGroup == "auto" || p.TokenGroup == "" {
 		return
@@ -74,6 +79,20 @@ func (p *RetryParam) InitRetryBudget() {
 		p.retryLimit = &retries
 	}
 	// END: 固定组预算快照。
+}
+
+func (p *RetryParam) RecordAttempt(id int) {
+	if p.rounds == nil {
+		return
+	}
+	group := p.TokenGroup
+	if group == "auto" {
+		group = common.GetContextKeyString(p.Ctx, constant.ContextKeyAutoGroup)
+	}
+	if p.rounds[group] == nil {
+		p.rounds[group] = &model.ChannelRound{}
+	}
+	p.rounds[group].Record(id)
 }
 
 func (p *RetryParam) MaxRetries() int {
@@ -199,11 +218,11 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			}
 			logger.LogDebug(param.Ctx, "Auto selecting group: %s, priorityRetry: %d", autoGroup, priorityRetry)
 
-			channel, _ = model.GetRandomSatisfiedChannel(
+			channel, _ = model.SelectChannelInRound(
 				autoGroup,
 				param.ModelName,
 				priorityRetry,
-				filters,
+				filters, param.rounds[autoGroup],
 			)
 			if channel == nil {
 				// Current group has no available channel for this model, try next group
@@ -242,11 +261,11 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			break
 		}
 	} else {
-		channel, err = model.GetRandomSatisfiedChannel(
+		channel, err = model.SelectChannelInRound(
 			param.TokenGroup,
 			param.ModelName,
 			param.GetRetry(),
-			filters,
+			filters, param.rounds[param.TokenGroup],
 		)
 		if err != nil {
 			return nil, param.TokenGroup, err
@@ -361,7 +380,7 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 	usingGroup := retry.TokenGroup
 	var channel *model.Channel
 	var selectGroup string
-	if retry.GetRetry() == 0 {
+	if retry.GetRetry() == 0 && len(retry.rounds) == 0 {
 		if preferredChannelID, found := GetPreferredChannelByAffinity(c, modelName, usingGroup); found {
 			affinityUsable := false
 			preferred, err := model.CacheGetChannel(preferredChannelID)

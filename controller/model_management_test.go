@@ -33,6 +33,12 @@ import (
 func modelManagementDB(t *testing.T, kind, dsn string) *gorm.DB {
 	t.Helper()
 	database, isolatedDSN := newAuditTestDatabase(t, kind, dsn)
+	// InitDB opens a second pool. Release the initial SQLite file handle before replacing it.
+	if kind == "sqlite" {
+		pool, err := database.DB()
+		require.NoError(t, err)
+		require.NoError(t, pool.Close())
+	}
 	previousDB, previousLogDB := model.DB, model.LOG_DB
 	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
 	previousMaster, previousSQLite := common.IsMasterNode, common.SQLitePath

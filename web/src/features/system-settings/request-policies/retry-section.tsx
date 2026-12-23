@@ -47,6 +47,18 @@ export function RetrySection() {
       <div className='space-y-4'>
         <FormField
           control={form.control}
+          name='RetryPreferUntriedEnabled'
+          render={({ field }) => (
+            <SettingsSwitchField
+              controlId='retry-prefer-untried'
+              label={t('Prefer untried channels on retry')}
+              checked={field.value}
+              onCheckedChange={field.onChange}
+            />
+          )}
+        />
+        <FormField
+          control={form.control}
           name='RetryTimes'
           render={({ field }) => (
             <FormItem>

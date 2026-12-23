@@ -96,6 +96,9 @@ function RoutingPolicyEditor(props: { config: PolicyConfig }) {
       Object.entries(next).filter(([key, value]) => {
         const previous = props.config.options[key]
         // BEGIN: 旧版缺少阈值等价于关闭，不因新增字段产生无效保存。
+        if (key === 'RetryPreferUntriedEnabled') {
+          return value !== (previous ?? 'false')
+        }
         if (key === 'RetryMaxFailureDurationSeconds') {
           return value !== (previous ?? '0')
         }

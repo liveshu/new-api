@@ -168,6 +168,7 @@ func InitOptionMap() {
 	//common.OptionMap["ChatLink"] = common.ChatLink
 	//common.OptionMap["ChatLink2"] = common.ChatLink2
 	common.OptionMap["QuotaPerUnit"] = strconv.FormatFloat(common.QuotaPerUnit, 'f', -1, 64)
+	common.OptionMap["RetryPreferUntriedEnabled"] = "false"
 	common.OptionMap["RetryTimes"] = strconv.Itoa(common.RetryTimes)
 	// BEGIN: 单次失败耗时限制默认关闭，复用 options 持久化。
 	common.OptionMap["RetryMaxFailureDurationSeconds"] = "0"

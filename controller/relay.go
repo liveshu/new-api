@@ -207,6 +207,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		c.Request.Body = io.NopCloser(bodyStorage)
 
 		// BEGIN: 只测量本次转发执行，不使用日志里的累计耗时。
+		retryParam.RecordAttempt(channel.Id)
 		attemptStarted := time.Now()
 		// END: 单次转发计时起点。
 		switch relayFormat {
@@ -606,6 +607,7 @@ func executeTaskSubmissionWith(
 
 		stage = "submit"
 		// BEGIN: 计时仅覆盖本次提交，不包含异步任务执行和轮询。
+		retryParam.RecordAttempt(channel.Id)
 		attemptStarted := time.Now()
 		result, taskErr = submit(c, relayInfo)
 		attemptElapsed := time.Since(attemptStarted)

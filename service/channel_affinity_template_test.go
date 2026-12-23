@@ -240,6 +240,20 @@ func TestGetPreferredChannelByAffinity_RequestHeaderKeySource(t *testing.T) {
 	require.Equal(t, "request_header", meta.KeySourceType)
 	require.Equal(t, "X-Affinity-Key", meta.KeySourceKey)
 	require.Equal(t, buildChannelAffinityKeyHint(affinityValue), meta.KeyHint)
+	originalSwitch := setting.SwitchOnSuccess
+	t.Cleanup(func() { setting.SwitchOnSuccess = originalSwitch })
+	ctx.Set("channel_id", 9529)
+	for _, switchOnSuccess := range []bool{false, true} {
+		setting.SwitchOnSuccess = switchOnSuccess
+		RecordChannelAffinity(ctx, 9528)
+		got, hit := GetPreferredChannelByAffinity(ctx, "gpt-5", "default")
+		require.True(t, hit)
+		want := 9528
+		if switchOnSuccess {
+			want = 9529
+		}
+		require.Equal(t, want, got)
+	}
 }
 
 func TestClearCurrentChannelAffinityCache(t *testing.T) {

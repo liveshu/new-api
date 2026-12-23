@@ -328,6 +328,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			adaptor := GetAdaptor(info.ApiType)
 			adaptor.Init(info)
 			// BEGIN: 仅测量首次上游拨号/握手，不将长连接存活时间计入。
+			retry.RecordAttempt(channel.Id)
 			attemptStarted := time.Now()
 			target, dialErr := relaychannel.DoWssRequest(adaptor, c, info, nil)
 			attemptElapsed := time.Since(attemptStarted)

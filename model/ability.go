@@ -111,6 +111,10 @@ func GetChannel(
 	retry int,
 	filters []dto.ChannelFilter,
 ) (*Channel, error) {
+	return getChannelInRound(group, model, retry, filters, nil)
+}
+
+func getChannelInRound(group, model string, retry int, filters []dto.ChannelFilter, round *ChannelRound) (*Channel, error) {
 	var abilities []Ability
 	err := DB.Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, model, true).Order("priority DESC, weight DESC").Find(&abilities).Error
 	if err != nil {
@@ -125,6 +129,10 @@ func GetChannel(
 			return nil, err
 		}
 		abilities = filterAbilitiesByConstraints(abilities, model, filters)
+	}
+	if round != nil {
+		abilities = untriedCandidates(abilities, func(a Ability) int { return a.ChannelId }, round)
+		retry = 0
 	}
 	if len(abilities) > 0 {
 		priorities := make([]int64, 0)

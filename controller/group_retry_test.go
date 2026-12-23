@@ -208,7 +208,7 @@ func TestFixedGroupRetryTransports(t *testing.T) {
 					common.OptionMap = previousOptions
 					common.OptionMapRWMutex.Unlock()
 				})
-				require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{"RetryTimes": tc.global, "GroupRetryTimes": tc.overrides}))
+				require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{"RetryPreferUntriedEnabled": "true", "RetryTimes": tc.global, "GroupRetryTimes": tc.overrides}))
 				var attempts atomic.Int64
 				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					attempts.Add(1)

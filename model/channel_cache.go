@@ -114,15 +114,61 @@ func SyncChannelCache(frequency int) {
 	}
 }
 
-func GetRandomSatisfiedChannel(
+// ChannelRound belongs to one request and one routing group.
+type ChannelRound struct {
+	tried map[int]bool
+	last  int
+}
+
+func (r *ChannelRound) Record(id int) {
+	if r.tried == nil {
+		r.tried = make(map[int]bool)
+	}
+	r.tried[id] = true
+	r.last = id
+}
+
+// Only start another round when the filtered pool is exhausted. The last
+// channel remains eligible later in the new round.
+func untriedCandidates[T any](pool []T, id func(T) int, r *ChannelRound) []T {
+	if len(pool) == 0 {
+		return nil
+	}
+	candidates := make([]T, 0, len(pool))
+	for _, item := range pool {
+		if !r.tried[id(item)] {
+			candidates = append(candidates, item)
+		}
+	}
+	if len(candidates) > 0 {
+		return candidates
+	}
+	clear(r.tried)
+	for _, item := range pool {
+		if id(item) != r.last {
+			candidates = append(candidates, item)
+		}
+	}
+	if len(candidates) == 0 {
+		return pool
+	}
+	return candidates
+}
+
+func GetRandomSatisfiedChannel(group, model string, retry int, filters []dto.ChannelFilter) (*Channel, error) {
+	return SelectChannelInRound(group, model, retry, filters, nil)
+}
+
+func SelectChannelInRound(
 	group string,
 	model string,
 	retry int,
 	filters []dto.ChannelFilter,
+	round *ChannelRound,
 ) (*Channel, error) {
 	// if memory cache is disabled, get channel directly from database
 	if !common.MemoryCacheEnabled {
-		return GetChannel(group, model, retry, filters)
+		return getChannelInRound(group, model, retry, filters, round)
 	}
 
 	channelSyncLock.RLock()
@@ -141,6 +187,10 @@ func GetRandomSatisfiedChannel(
 		return nil, nil
 	}
 
+	if round != nil {
+		channels = untriedCandidates(channels, func(id int) int { return id }, round)
+		retry = 0
+	}
 	if len(channels) == 1 {
 		if channel, ok := channelsIDM[channels[0]]; ok {
 			return channel, nil

@@ -20,6 +20,7 @@ import type { ChannelAffinitySettings } from '../general/channel-affinity/types'
 import type { SecuritySettings } from '../types'
 
 export type RetrySettings = {
+  RetryPreferUntriedEnabled: boolean
   RetryTimes: number
   // BEGIN: 全局单次失败耗时阈值，单位秒。
   RetryMaxFailureDurationSeconds: number
@@ -55,6 +56,7 @@ export type RequestPolicySettings = RetrySettings &
 export const defaultRequestPolicySettings: RequestPolicySettings = {
   RetryTimes: 0,
   // BEGIN: 默认不改变现有重试。
+  RetryPreferUntriedEnabled: false,
   RetryMaxFailureDurationSeconds: 0,
   // END: 失败耗时设置默认值。
   // BEGIN: 默认空覆盖，沿用全局次数。

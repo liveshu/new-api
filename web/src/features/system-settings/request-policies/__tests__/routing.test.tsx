@@ -61,6 +61,20 @@ const options = {
 }
 let currentOptions: Record<string, string>
 let client: QueryClient
+
+it('defaults to legacy routing and saves the untried channel preference', async () => {
+  show()
+  const toggle = await screen.findByRole('switch', {
+    name: 'Prefer untried channels on retry',
+  })
+  expect(toggle).not.toBeChecked()
+  await userEvent.click(toggle)
+  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(currentOptions.RetryPreferUntriedEnabled).toBe('true')
+  )
+  expect(toggle).toBeChecked()
+})
 // BEGIN: 失败耗时阈值默认、保存、关闭、失败保留及日志兼容回归。
 it('defaults missing failure duration to zero and saves or disables the threshold', async () => {
   show()

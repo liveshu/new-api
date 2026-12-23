@@ -127,3 +127,71 @@ func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(
 	assert.Equal(t, "default", selectedGroup)
 	assert.Equal(t, "default", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
 }
+
+func TestUntriedRouting(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	common.RetryTimes = 3
+	for i, priority := range []int64{100, 100, 90} {
+		id := i + 1
+		createChannelSelectAutoGroupsChannel(t, db, id, "vip", "retry")
+		require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", id).Update("priority", priority).Error)
+	}
+	createChannelSelectAutoGroupsChannel(t, db, 4, "default", "retry")
+	for i, priority := range []int64{100, 90, 80} {
+		id := i + 5
+		createChannelSelectAutoGroupsChannel(t, db, id, "vip", "tiers")
+		require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", id).Update("priority", priority).Error)
+	}
+	createChannelSelectAutoGroupsChannel(t, db, 8, "vip", "pair")
+	createChannelSelectAutoGroupsChannel(t, db, 9, "vip", "pair")
+	model.InitChannelCache()
+	for name, ids := range map[string][]int{"tiers": {5, 6, 7}, "pair": {8, 9, 8, 9}} {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		p := &RetryParam{Ctx: ctx, TokenGroup: "vip", ModelName: name, rounds: make(map[string]*model.ChannelRound)}
+		p.RecordAttempt(ids[0])
+		for _, id := range ids[1:] {
+			p.IncreaseRetry()
+			ch, _, err := CacheGetRandomSatisfiedChannel(p)
+			require.NoError(t, err)
+			require.NotNil(t, ch)
+			require.Equal(t, id, ch.Id)
+			p.RecordAttempt(ch.Id)
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		group   string
+		enabled bool
+		want    []int
+	}{
+		{"disabled", "vip", false, []int{3}},
+		{"first", "vip", true, []int{2, 3}},
+		{"independent", "vip", true, []int{2, 3}},
+		{"auto", "auto", true, []int{2, 3, 1, 4}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
+			common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+			common.SetContextKey(ctx, constant.ContextKeyTokenCrossGroupRetry, true)
+			common.SetContextKey(ctx, constant.ContextKeyAutoGroup, "vip")
+			p := &RetryParam{Ctx: ctx, TokenGroup: tc.group, ModelName: "retry"}
+			if tc.enabled {
+				p.rounds = make(map[string]*model.ChannelRound)
+			}
+			p.RecordAttempt(1)
+			for i, want := range tc.want {
+				p.IncreaseRetry()
+				ch, _, err := CacheGetRandomSatisfiedChannel(p)
+				require.NoError(t, err)
+				require.NotNil(t, ch)
+				if i == 2 && tc.group == "auto" {
+					assert.Contains(t, []int{1, 2}, ch.Id)
+				} else {
+					assert.Equal(t, want, ch.Id)
+				}
+				p.RecordAttempt(ch.Id)
+			}
+		})
+	}
+}

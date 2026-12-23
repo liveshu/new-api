@@ -22,8 +22,9 @@ import (
 // settings API. It is rebuilt from the option map on every option write, so
 // the runtime globals updated by the same write never disagree with it.
 type RequestPolicySnapshot struct {
-	Affinity   operation_setting.ChannelAffinitySetting
-	RetryTimes int
+	Affinity                  operation_setting.ChannelAffinitySetting
+	RetryTimes                int
+	RetryPreferUntriedEnabled bool
 	// BEGIN: 单次失败耗时停止阈值，秒；0 关闭，不是请求超时。
 	RetryMaxFailureDurationSeconds int
 	// END: 失败耗时配置快照。
@@ -57,6 +58,7 @@ func requestPolicyDefaultOptions() map[string]string {
 			defaults[prefix+field] = value
 		}
 	}
+	defaults["RetryPreferUntriedEnabled"] = "false"
 	defaults["RetryTimes"] = strconv.Itoa(common.RetryTimes)
 	// BEGIN: 默认关闭失败耗时限制，保留升级前的重试行为。
 	defaults["RetryMaxFailureDurationSeconds"] = "0"
@@ -91,7 +93,7 @@ func IsRequestPolicyOption(key string) bool {
 		return true
 	}
 	switch key {
-	case "CheckSensitiveEnabled", "CheckSensitiveOnPromptEnabled", "SensitiveWords", "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "RetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
+	case "RetryPreferUntriedEnabled", "CheckSensitiveEnabled", "CheckSensitiveOnPromptEnabled", "SensitiveWords", "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "RetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
 		return true
 	}
 	return false
@@ -172,6 +174,10 @@ func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, erro
 		snapshot.GroupRetryTimes[group] = *retries
 	}
 	// END: 固定分组覆盖校验。
+	snapshot.RetryPreferUntriedEnabled, err = strconv.ParseBool(raw["RetryPreferUntriedEnabled"])
+	if err != nil {
+		return nil, fmt.Errorf("invalid boolean: RetryPreferUntriedEnabled")
+	}
 	snapshot.AutoDisable, err = strconv.ParseBool(raw["AutomaticDisableChannelEnabled"])
 	if err != nil {
 		return nil, err

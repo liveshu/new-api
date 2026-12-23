@@ -143,6 +143,29 @@ func TestRequestPolicyRoutingDatabaseMatrix(t *testing.T) {
 				require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(previousGroups))
 				require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(string(previousRatios)))
 			})
+			previousPolicy := model.CurrentRequestPolicy()
+			t.Cleanup(func() { require.NoError(t, model.UpdateRequestPolicyOptions(previousPolicy.Options)) })
+			require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{"RetryPreferUntriedEnabled": "true"}))
+			for i, priority := range []int64{100, 100, 90} {
+				ch := &model.Channel{Id: 10 + i, Name: "retry", Type: 1, Key: "test-only", Status: common.ChannelStatusEnabled, Models: "retry-test", Group: "default", Priority: &priority}
+				require.NoError(t, db.Create(ch).Error)
+				require.NoError(t, ch.AddAbilities(db))
+			}
+			for _, cached := range []bool{false, true} {
+				common.MemoryCacheEnabled = cached
+				model.InitChannelCache()
+				retry := &service.RetryParam{Ctx: newPinRetryContext(), TokenGroup: "default", ModelName: "retry-test"}
+				retry.InitRetryBudget()
+				retry.RecordAttempt(10)
+				for _, want := range []int{11, 12} {
+					retry.IncreaseRetry()
+					selected, _, err := service.CacheGetRandomSatisfiedChannel(retry)
+					require.NoError(t, err)
+					require.NotNil(t, selected)
+					require.Equal(t, want, selected.Id)
+					retry.RecordAttempt(selected.Id)
+				}
+			}
 			// Channel 1 holds the session binding but is no longer usable.
 			channels := []model.Channel{
 				{Id: 1, Name: "A", Type: 1, Key: "test-only", Status: common.ChannelStatusAutoDisabled, Models: "policy-test", Group: "default", Priority: common.GetPointer(int64(10))},
